@@ -1,0 +1,26 @@
+# Market configuration for CloneTrading
+
+markets:
+  us:
+    data_provider: yfinance
+    indices: [^VIX, ^GSPC, ^IXIC]
+    sector_etfs: [XLK, XLF, XLE, XLV, XLI, XLP, XLU, XLY, XLC, XLRE, XLB]
+    benchmark: SPY
+    # Broker config (Phase 2)
+    # broker: kis
+    # safety:
+    #   max_single_order_usd: 50000
+    #   max_daily_orders: 30
+    #   drawdown_limit: -0.25
+    #   paper_mode: true
+
+  kr:
+    data_provider: pykrx
+    indices: [KOSPI, KOSDAQ]
+    benchmark: KODEX200
+
+  crypto:
+    data_provider: ccxt
+    exchange: binance
+    symbols: [BTC/USDT, ETH/USDT]
+    benchmark: BTC/USDT

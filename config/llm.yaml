@@ -1,0 +1,15 @@
+# LLM provider configuration for CloneTrading
+# Uses litellm — any provider supported: openai, anthropic, etc.
+# API keys via environment variables (OPENAI_API_KEY, ANTHROPIC_API_KEY, etc.)
+
+# Model for rule extraction (needs strong reasoning)
+extraction_model: openai/gpt-4o
+
+# Model for rule matching / quick tasks
+matching_model: openai/gpt-4o-mini
+
+# Confidence threshold for rule activation
+confidence_threshold: 0.5
+
+# Max rules to include in LLM context during compilation
+max_context_rules: 50

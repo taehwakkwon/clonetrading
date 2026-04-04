@@ -1,0 +1,35 @@
+# CloneTrading source configuration
+# Each source represents a YouTuber, blogger, or other content creator to follow.
+
+sources:
+  # Example YouTube source
+  # - id: syuka
+  #   type: youtube
+  #   channel_id: UCsJ6RuBiTVWRX156FVbeaGg
+  #   market: [us, kr]
+  #   scan_interval: daily
+
+  # Example Naver Blog source
+  # - id: my_blogger
+  #   type: naver_blog
+  #   blog_id: xxxxx
+  #   market: [kr]
+  #   scan_interval: daily
+
+  # Example local markdown files
+  # - id: local_notes
+  #   type: local_md
+  #   path: ~/notes/trading/
+  #   market: [us, kr]
+
+  # Example TradingView (Phase 4)
+  # - id: tv_ideas
+  #   type: tradingview
+  #   username: some_user
+  #   market: [us]
+
+  # Example Notion (Phase 4)
+  # - id: my_notion
+  #   type: notion
+  #   page_id: xxxxx
+  #   market: [us]

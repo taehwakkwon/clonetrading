@@ -1,0 +1,34 @@
+[project]
+name = "clonetrading"
+version = "0.1.0"
+description = "Clone Trading Bot - 유튜버/블로거 투자 전략 추출 및 자동매매"
+requires-python = ">=3.12"
+dependencies = [
+    "typer>=0.9",
+    "rich>=13.0",
+    "litellm>=1.30",
+    "youtube-transcript-api>=0.6",
+    "yt-dlp>=2024.1",
+    "beautifulsoup4>=4.12",
+    "requests>=2.31",
+    "pyyaml>=6.0",
+    "python-frontmatter>=1.0",
+    "yfinance>=0.2.30",
+    "pydantic>=2.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-mock>=3.12",
+]
+
+[project.scripts]
+ct = "ct.cli:app"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["ct"]
