@@ -44,3 +44,6 @@ def _ensure_loaded() -> None:
     # Import all scraper modules to trigger @register decorators
     import ct.ingest.youtube  # noqa: F401
     import ct.ingest.naver_blog  # noqa: F401
+    import ct.ingest.notion  # noqa: F401
+    import ct.ingest.tradingview  # noqa: F401
+    import ct.ingest.local_md  # noqa: F401

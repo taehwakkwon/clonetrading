@@ -24,7 +24,7 @@ uv run ct verify                           # 규칙 신뢰도 검증
 uv run python scripts/autotrade.py --market us --dry-run
 bash scripts/setup_cron.sh                 # cron 설치
 
-uv run pytest tests/ -v                    # 전체 테스트 (52개)
+uv run pytest tests/ -v                    # 전체 테스트 (63개)
 uv run pytest tests/test_broker.py -v      # 브로커 테스트만
 ```
 
@@ -93,5 +93,5 @@ Karpathy-style markdown wiki. Obsidian 호환. LLM이 관리하고 직접 수정
 
 - Phase 1 (완료): ingest + compile + signal (MVP)
 - Phase 2 (완료): trade + verify + Telegram + cron
-- Phase 3: Notion, TradingView, local md sources
+- Phase 3 (완료): Notion, TradingView, local md scrapers
 - Phase 4: 규칙 간 상호작용, 복합 조건, 포트폴리오 최적화
