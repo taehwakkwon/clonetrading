@@ -71,7 +71,7 @@ class RuleExtractor:
     """Extract conditional trading rules from raw content using LLM."""
 
     def __init__(self, llm_config: dict):
-        self.model = llm_config.get("extraction_model", "openai/gpt-4o")
+        self.llm_config = llm_config
 
     def extract(
         self,
@@ -82,7 +82,7 @@ class RuleExtractor:
         existing_rules: list[str],
     ) -> list[ExtractedRule]:
         """Extract rules from a single piece of content."""
-        import litellm
+        from ct.llm import completion
 
         existing_str = "\n".join(f"- {r}" for r in existing_rules) if existing_rules else "(없음)"
 
@@ -93,14 +93,7 @@ class RuleExtractor:
             existing_rules=existing_str,
         )
 
-        response = litellm.completion(
-            model=self.model,
-            messages=[{"role": "user", "content": prompt}],
-            response_format={"type": "json_object"},
-            temperature=0.2,
-        )
-
-        raw = response.choices[0].message.content
+        raw = completion(prompt, self.llm_config)
         return self._parse_response(raw, source_id, source_ref)
 
     def _parse_response(

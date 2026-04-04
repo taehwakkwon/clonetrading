@@ -54,7 +54,7 @@ class RuleMatcher:
 
     def __init__(self, wiki_dir: Path, llm_config: dict):
         self.rules_dir = wiki_dir / "rules"
-        self.model = llm_config.get("matching_model", "openai/gpt-4o-mini")
+        self.llm_config = llm_config
         self.threshold = llm_config.get("confidence_threshold", 0.5)
 
     def match(self, market_state: dict, market: str) -> list[RuleMatch]:
@@ -112,7 +112,7 @@ class RuleMatcher:
 
     def _score_rules(self, rules: dict[str, dict], market_state: dict) -> list[dict]:
         """Use LLM to score how well each rule's condition matches market state."""
-        import litellm
+        from ct.llm import completion
 
         rules_json = json.dumps(
             [
@@ -134,14 +134,7 @@ class RuleMatcher:
             rules_json=rules_json,
         )
 
-        response = litellm.completion(
-            model=self.model,
-            messages=[{"role": "user", "content": prompt}],
-            response_format={"type": "json_object"},
-            temperature=0.1,
-        )
-
-        raw = response.choices[0].message.content
+        raw = completion(prompt, self.llm_config)
         return self._parse_scores(raw)
 
     def _parse_scores(self, raw: str) -> list[dict]:

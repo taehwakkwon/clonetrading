@@ -63,7 +63,7 @@ Karpathy-style markdown wiki. Obsidian 호환. LLM이 관리하고 직접 수정
 
 ## Key Conventions
 
-- LLM은 litellm으로 provider-agnostic (openai, anthropic, etc.)
+- LLM은 `claude --print` CLI로 Max plan 사용 (기본). `backend: litellm`으로 전환 가능
 - 규칙 confidence는 Bayesian update: `(hits + 1) / (hits + misses + 2)`
 - confidence < 0.3이면 규칙 deprecated
 - confidence_threshold (기본 0.5) 이상인 규칙만 시그널에 사용

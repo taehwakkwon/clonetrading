@@ -1,15 +1,18 @@
 # LLM provider configuration for CloneTrading
-# Uses litellm — any provider supported: openai, anthropic, etc.
-# API keys via environment variables (OPENAI_API_KEY, ANTHROPIC_API_KEY, etc.)
+#
+# backend: claude_cli (default) — uses `claude --print` via Max plan, no API key needed
+# backend: litellm — direct API calls, requires ANTHROPIC_API_KEY or OPENAI_API_KEY
 
-# Model for rule extraction (needs strong reasoning)
-extraction_model: openai/gpt-4o
+backend: claude_cli
 
-# Model for rule matching / quick tasks
-matching_model: openai/gpt-4o-mini
+# Model override (optional, claude_cli uses default model if omitted)
+# model: claude-sonnet-4-20250514
 
 # Confidence threshold for rule activation
 confidence_threshold: 0.5
 
 # Max rules to include in LLM context during compilation
 max_context_rules: 50
+
+# Timeout for LLM calls (seconds)
+timeout: 120
