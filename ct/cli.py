@@ -144,3 +144,101 @@ def signal(
     console.print(f"\n[bold green]신호 저장: {signal_path.name}[/bold green]")
     for ticker, weight in sorted(positions.items(), key=lambda x: -x[1]):
         console.print(f"  {ticker}: {weight:.1%}")
+
+
+@app.command()
+def trade(
+    market: str = typer.Option("us", "--market", "-m", help="시장 (us, kr, crypto)"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="실제 주문 없이 시뮬레이션"),
+) -> None:
+    """최신 신호를 기반으로 자동매매를 실행합니다."""
+    from ct.broker.executor import TradeExecutor, load_latest_signal
+    from ct.broker.safety import TradeSafety
+
+    market_config = _load_yaml(CONFIG_DIR / "markets.yaml")
+    if market not in (market_config.get("markets") or {}):
+        console.print(f"[red]시장 '{market}'이 config/markets.yaml에 없습니다.[/red]")
+        raise typer.Exit(1)
+
+    positions = load_latest_signal(WIKI_DIR, market)
+    if not positions:
+        console.print(f"[yellow]{market.upper()} 시장의 신호가 없습니다. 먼저 ct signal을 실행하세요.[/yellow]")
+        raise typer.Exit(1)
+
+    console.print(f"[bold]💰 {market.upper()} 자동매매 {'(DRY RUN)' if dry_run else ''}[/bold]")
+    console.print(f"  타겟 포지션: {len(positions)}개 종목")
+
+    broker = _get_broker(market, market_config["markets"][market])
+    safety_config = market_config["markets"][market].get("safety", {})
+    safety = TradeSafety(safety_config, market=market)
+
+    executor = TradeExecutor(broker, safety)
+    report = executor.execute(positions, dry_run=dry_run)
+
+    if report.safety_warnings:
+        for w in report.safety_warnings:
+            console.print(f"  [yellow]⚠️ {w}[/yellow]")
+
+    if report.orders_submitted:
+        console.print(f"\n  {'시뮬레이션' if dry_run else '실행'} 결과:")
+        for r in report.orders_submitted:
+            status_icon = "✅" if r.status in ("filled", "submitted", "dry_run") else "❌"
+            console.print(f"    {status_icon} {r.side} {r.ticker} x{r.quantity} — {r.status}")
+    elif report.orders_skipped:
+        console.print(f"  [yellow]건너뜀: {', '.join(report.orders_skipped)}[/yellow]")
+
+    console.print(f"\n[bold green]매매 {'시뮬레이션' if dry_run else '실행'} 완료[/bold green]")
+
+
+@app.command()
+def verify() -> None:
+    """과거 신호의 실제 성과를 검증하고 규칙 신뢰도를 업데이트합니다."""
+    from ct.verify.tracker import VerificationTracker
+
+    llm_config = _load_yaml(CONFIG_DIR / "llm.yaml")
+    market_config = _load_yaml(CONFIG_DIR / "markets.yaml")
+
+    tracker = VerificationTracker(wiki_dir=WIKI_DIR, market_config=market_config)
+
+    console.print("[bold]🔍 검증 대상 신호 검색 중...[/bold]")
+    pending = tracker.find_pending()
+
+    if not pending:
+        console.print("[yellow]검증할 신호가 없습니다.[/yellow]")
+        return
+
+    console.print(f"  {len(pending)}개 신호 검증 시작\n")
+
+    total_hits, total_misses = 0, 0
+    for signal_path in pending:
+        console.print(f"  📊 {signal_path.name}...")
+        result = tracker.verify_one(signal_path)
+        total_hits += result.hits
+        total_misses += result.misses
+        console.print(f"    → HIT: {result.hits}, MISS: {result.misses}")
+
+    console.print(
+        f"\n[bold green]검증 완료: HIT {total_hits}, MISS {total_misses}[/bold green]"
+    )
+
+
+def _get_broker(market: str, config: dict):
+    """Create a broker instance for the given market."""
+    from pathlib import Path
+
+    broker_type = config.get("broker", "paper")
+
+    if broker_type == "paper":
+        from ct.broker.paper import PaperBroker
+        state_path = PROJECT_ROOT / ".state" / f"paper_{market}.json"
+        return PaperBroker(state_path, initial_cash=config.get("initial_cash", 100000))
+
+    elif broker_type == "kis":
+        from ct.broker.kis import KISBroker
+        return KISBroker(config)
+
+    elif broker_type == "ccxt":
+        from ct.broker.ccxt_broker import CCXTBroker
+        return CCXTBroker(config)
+
+    raise ValueError(f"Unknown broker type: {broker_type}")
