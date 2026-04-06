@@ -61,6 +61,11 @@ class VerificationTracker:
         positions = post.get("positions", {})
         triggered_rules = post.get("triggered_rules", [])
 
+        # For crypto futures, use futures-specific verification
+        futures_signal = post.get("futures_signal")
+        if market == "crypto" and futures_signal and sig_date:
+            return self._verify_futures(post, signal_path, sig_date, triggered_rules, futures_signal)
+
         if not positions or not sig_date:
             return VerifyResult()
 
@@ -171,3 +176,89 @@ class VerificationTracker:
             post.content = "\n".join(lines)
 
         rule_path.write_text(frontmatter.dumps(post), encoding="utf-8")
+
+    def _verify_futures(
+        self,
+        post,
+        signal_path: Path,
+        sig_date: date,
+        triggered_rules: list[str],
+        futures_signal: dict,
+    ) -> VerifyResult:
+        """Verify a crypto futures signal using TP/SL + direction logic."""
+        symbol = futures_signal.get("symbol", "BTC/USDT:USDT")
+        direction = futures_signal.get("direction", "long")
+        tp = float(futures_signal.get("tp", 0))
+        sl = float(futures_signal.get("sl", 0))
+        entry = float(futures_signal.get("entry", 0))
+
+        is_hit = self._get_crypto_return(symbol, sig_date, direction, tp, sl)
+
+        result = VerifyResult()
+        for rule_slug in triggered_rules:
+            rule_path = self.rules_dir / f"{rule_slug}.md"
+            if not rule_path.exists():
+                continue
+            if is_hit:
+                result.hits += 1
+                self._update_rule(rule_path, sig_date, "HIT", 0, 0)
+            else:
+                result.misses += 1
+                self._update_rule(rule_path, sig_date, "MISS", 0, 0)
+
+        # Mark signal as verified
+        post["verified"] = True
+        post["verified_date"] = date.today().isoformat()
+        post["result"] = "HIT" if is_hit else "MISS"
+        signal_path.write_text(frontmatter.dumps(post), encoding="utf-8")
+
+        return result
+
+    def _get_crypto_return(
+        self,
+        symbol: str,
+        start_date: date,
+        direction: str,
+        tp: float,
+        sl: float,
+    ) -> bool:
+        """Check if a crypto futures signal hit TP or SL first.
+
+        Returns True if TP was hit first (HIT), False if SL hit first (MISS).
+        If neither hit, checks direction vs price movement.
+        """
+        try:
+            import ccxt
+
+            exchange = ccxt.binance({"options": {"defaultType": "swap"}})
+            since = exchange.parse8601(f"{start_date.isoformat()}T00:00:00Z")
+            ohlcv = exchange.fetch_ohlcv(symbol, "1h", since=since, limit=500)
+        except Exception:
+            return False
+
+        if not ohlcv or len(ohlcv) < 2:
+            return False
+
+        entry_price = ohlcv[0][4]  # first candle close as entry
+
+        for candle in ohlcv[1:]:
+            high = candle[2]
+            low = candle[3]
+
+            if direction == "long":
+                if tp and high >= tp:
+                    return True  # HIT: TP reached
+                if sl and low <= sl:
+                    return False  # MISS: SL hit
+            elif direction == "short":
+                if tp and low <= tp:
+                    return True  # HIT: TP reached (short target is lower)
+                if sl and high >= sl:
+                    return False  # MISS: SL hit (short stop is higher)
+
+        # Neither TP nor SL hit — check final price direction
+        final_price = ohlcv[-1][4]
+        if direction == "long":
+            return final_price > entry_price
+        else:
+            return final_price < entry_price

@@ -19,8 +19,14 @@ CRON_JOBS="
 # 크립토 4시간마다
 0 */4 * * * cd $CT_DIR && $UV run python scripts/autotrade.py --market crypto 2>&1 | tail -20 >> $CT_DIR/logs/cron.log
 
+# 크립토 포지션 TP/SL 모니터 (5분마다)
+*/5 * * * * cd $CT_DIR && $UV run python scripts/monitor_positions.py 2>&1 >> $CT_DIR/logs/monitor.log
+
 # 매주 일요일 검증
 0 10 * * 0 cd $CT_DIR && $UV run ct verify 2>&1 >> $CT_DIR/logs/cron.log
+
+# Notion 라이브 요약본 수집 (매일 오전 8시)
+0 8 * * * cd $CT_DIR && $UV run python scripts/scrape_notion_live.py 2>&1 >> $CT_DIR/logs/cron.log
 
 # 매일 아침 Telegram 리포트 (07:00)
 0 7 * * * cd $CT_DIR && $UV run python scripts/monitor.py 2>&1 >> $CT_DIR/logs/cron.log

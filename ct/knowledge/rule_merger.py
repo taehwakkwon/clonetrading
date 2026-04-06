@@ -123,6 +123,18 @@ class RuleMerger:
             "status": "active",
         }
 
+        # Include futures-specific fields when present
+        if rule.direction:
+            meta["direction"] = rule.direction
+        if rule.entry_zone:
+            meta["entry_zone"] = rule.entry_zone
+        if rule.take_profit:
+            meta["take_profit"] = rule.take_profit
+        if rule.stop_loss:
+            meta["stop_loss"] = rule.stop_loss
+        if rule.max_leverage:
+            meta["max_leverage"] = rule.max_leverage
+
         body = f"""## 설명
 {rule.rationale}
 

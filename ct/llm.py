@@ -24,7 +24,7 @@ def completion(prompt: str, config: dict, json_mode: bool = True) -> str:
 
 def _claude_cli(prompt: str, config: dict) -> str:
     """Call claude CLI with --print flag."""
-    cmd = ["claude", "--print", "--no-input", "-p", prompt]
+    cmd = ["claude", "--print", "-p", prompt]
 
     model = config.get("model")
     if model:

@@ -1,0 +1,12 @@
+webhook:
+  port: 8000
+  secret_env: TV_WEBHOOK_SECRET  # HMAC verification secret
+  rate_limit_seconds: 300        # Min interval between same alert type
+  ip_whitelist: []               # Empty = no IP filtering
+
+  # TV alert weight in FuturesSignalAggregator direction voting
+  tv_alert_weight: 0.3
+
+  # Event log storage
+  db_path: data/webhook_events.db
+  retention_days: 90

@@ -53,3 +53,31 @@ class Portfolio:
     total_value: float
     currency: str = "USD"
     as_of: str = ""
+
+
+@dataclass
+class FuturesPosition:
+    """A single futures position."""
+
+    symbol: str
+    direction: str  # "long", "short"
+    size: float
+    entry_price: float
+    current_price: float
+    unrealized_pnl: float
+    liquidation_price: float
+    leverage: int
+    margin: float
+
+
+@dataclass
+class FuturesSignal:
+    """Signal for a futures trade."""
+
+    direction: str  # "long", "short", "flat"
+    size: float  # 0-1 fraction of portfolio
+    entry: float
+    tp: float
+    sl: float
+    leverage: int
+    confidence: float

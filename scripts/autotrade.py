@@ -81,7 +81,6 @@ def main() -> int:
 
     # Step 3: Signal
     log("=== Step 3: Signal ===")
-    from ct.signals.aggregator import SignalAggregator
     from ct.signals.market_state import MarketStateProvider
     from ct.signals.rule_matcher import RuleMatcher
 
@@ -89,22 +88,132 @@ def main() -> int:
     market_config = load_yaml("markets.yaml")
     mkt_cfg = market_config.get("markets", {}).get(args.market, {})
 
-    state_provider = MarketStateProvider(args.market, mkt_cfg)
+    state_provider = MarketStateProvider(args.market, mkt_cfg, wiki_dir=wiki_dir, llm_config=llm_config)
     state = state_provider.snapshot()
-    log(f"  시장 상태: VIX={state.get('VIX', 'N/A')}")
+
+    if args.market == "crypto":
+        regime = state.get("regime")
+        if regime:
+            log(f"  Regime: {regime['trend']} (confidence={regime['confidence']:.2f}, {regime['indicator']})")
+        log(f"  BTC: ${state.get('price', 'N/A'):,.0f}  RSI: {state.get('rsi_14', 'N/A')}")
+    else:
+        log(f"  시장 상태: VIX={state.get('VIX', 'N/A')}")
 
     matcher = RuleMatcher(wiki_dir=wiki_dir, llm_config=llm_config)
     matches = matcher.match(state, market=args.market)
 
-    if not matches:
+    if not matches and args.market != "crypto":
         log("  발동된 규칙 없음. 종료.")
         return 0
 
     log(f"  {len(matches)}개 규칙 발동")
+
+    from datetime import date
+
+    # Crypto futures path
+    if args.market == "crypto":
+        from ct.signals.aggregator import FuturesSignalAggregator
+        from ct.signals.direction_extractor import DirectionBias
+
+        safety_cfg = mkt_cfg.get("safety", {})
+        futures_agg = FuturesSignalAggregator(safety_config=safety_cfg)
+
+        streamer_bias = None
+        bias_data = state.get("streamer_bias")
+        if bias_data:
+            streamer_bias = DirectionBias(
+                direction=bias_data["direction"],
+                confidence=bias_data["confidence"],
+                key_levels=bias_data.get("key_levels", {}),
+                entry_zone=bias_data.get("entry_zone", ""),
+                stop_loss=bias_data.get("stop_loss", ""),
+                take_profit=bias_data.get("take_profit", ""),
+                reasoning=bias_data.get("reasoning", ""),
+                source_date=bias_data.get("source_date", ""),
+            )
+
+        futures_signal = futures_agg.aggregate(matches, streamer_bias, regime=regime)
+
+        if not futures_signal or futures_signal.direction == "flat":
+            log("  선물 신호: FLAT (관망). 종료.")
+            return 0
+
+        log(f"  선물 신호: {futures_signal.direction} {futures_signal.leverage}x "
+            f"TP={futures_signal.tp:,.0f} SL={futures_signal.sl:,.0f}")
+
+        # Save signal
+        import frontmatter as fm
+        signal_path = wiki_dir / "signals" / f"{date.today().isoformat()}-crypto.md"
+        signal_path.parent.mkdir(parents=True, exist_ok=True)
+        symbol = mkt_cfg.get("symbols", ["BTC/USDT:USDT"])[0]
+        meta = {
+            "date": date.today().isoformat(),
+            "market": "crypto",
+            "triggered_rules": [m.rule_slug for m in matches],
+            "futures_signal": {
+                "direction": futures_signal.direction,
+                "size": futures_signal.size,
+                "entry": futures_signal.entry,
+                "tp": futures_signal.tp,
+                "sl": futures_signal.sl,
+                "leverage": futures_signal.leverage,
+                "confidence": futures_signal.confidence,
+                "symbol": symbol,
+            },
+        }
+        body = f"## {futures_signal.direction.upper()} {futures_signal.leverage}x\n"
+        post = fm.Post(body, **meta)
+        signal_path.write_text(fm.dumps(post), encoding="utf-8")
+        log(f"  신호 저장: {signal_path.name}")
+
+        if notifier.enabled:
+            notifier.notify_signal(signal_path)
+
+        if args.signal_only:
+            log("  --signal-only: 매매 건너뜀")
+            return 0
+
+        # Step 4: Trade (futures)
+        log("=== Step 4: Futures Trade ===")
+        from ct.broker.executor import FuturesTradeExecutor
+        from ct.broker.safety import FuturesTradeSafety
+
+        broker_type = mkt_cfg.get("broker", "paper")
+        if broker_type == "paper" and safety_cfg.get("paper_mode", True):
+            from ct.broker.paper import PaperBroker
+            state_path = PROJECT_ROOT / ".state" / "paper_crypto.json"
+            broker = PaperBroker(state_path, initial_cash=10000)
+        elif broker_type in ("ccxt_futures", "paper"):
+            from ct.broker.ccxt_broker import CCXTFuturesBroker
+            broker = CCXTFuturesBroker(mkt_cfg)
+        else:
+            log(f"  Unknown broker: {broker_type}")
+            return 1
+
+        safety = FuturesTradeSafety(safety_cfg)
+        executor = FuturesTradeExecutor(broker, safety)
+        report = executor.execute(futures_signal, symbol=symbol, dry_run=args.dry_run)
+
+        for w in report.safety_warnings:
+            log(f"  ⚠️ {w}")
+        for r in report.orders_submitted:
+            icon = "✅" if r.status in ("filled", "submitted", "dry_run") else "❌"
+            log(f"  {icon} {r.side} {r.ticker} x{r.quantity} — {r.status}")
+            if r.message:
+                log(f"      {r.message}")
+
+        if notifier.enabled:
+            notifier.notify_trade(report.orders_submitted, args.dry_run)
+
+        log("=== 완료 ===")
+        return 0
+
+    # Spot markets path
+    from ct.signals.aggregator import SignalAggregator
+
     aggregator = SignalAggregator()
     positions = aggregator.aggregate(matches)
 
-    from datetime import date
     signal_path = wiki_dir / "signals" / f"{date.today().isoformat()}-{args.market}.md"
     aggregator.save_signal(signal_path, args.market, matches, positions)
     log(f"  신호 저장: {signal_path.name}")
@@ -116,7 +225,7 @@ def main() -> int:
         log("  --signal-only: 매매 건너뜀")
         return 0
 
-    # Step 4: Trade
+    # Step 4: Trade (spot)
     log("=== Step 4: Trade ===")
     from ct.broker.executor import TradeExecutor
     from ct.broker.safety import TradeSafety

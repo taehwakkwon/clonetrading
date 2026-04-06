@@ -21,6 +21,23 @@ markets:
 
   crypto:
     data_provider: ccxt
-    exchange: binance
-    symbols: [BTC/USDT, ETH/USDT]
-    benchmark: BTC/USDT
+    data_exchange: binance
+    exec_exchange: okx
+    symbols: [BTC/USDT:USDT]
+    benchmark: BTC/USDT:USDT
+    timeframe: 4h
+    indicators:
+      rsi_period: 14
+      ma_periods: [25, 50, 200]
+      bollinger_period: 20
+    regime:
+      enabled: true
+      method: price_above_ma200  # ath_20pct | return_60d | price_above_ma200 | composite
+      ma_period: 200
+    safety:
+      max_single_order: 10000
+      max_daily_orders: 30
+      drawdown_limit: -0.25
+      max_leverage: 5
+      regime_vote_weight: 0.5
+      paper_mode: true

@@ -1,0 +1,296 @@
+// This Pine Script™ code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// © CloneTrading Bot — 불장단타왕 패턴 시각화 + Webhook Alert
+// Pine Script v6
+//
+// 레짐 기반 전략 전환:
+//   Bull (close > MA200) → B&H, 알림 OFF
+//   Bear (close < MA200) → 오름숏 + 숏 패턴 알림 ON
+
+//@version=6
+indicator("불장단타왕 Clone", overlay=true, max_lines_count=500, max_labels_count=500)
+
+// ─── Inputs ───
+ma25_len       = input.int(25, "MA25 (25선)", minval=5)
+ma_fast_len    = input.int(50, "MA Fast (50선)", minval=5)
+ma_slow_len    = input.int(200, "MA Slow (200선)", minval=20)
+rsi_len        = input.int(14, "RSI Length")
+vol_mult       = input.float(2.0, "Volume Spike Multiplier", minval=1.1)
+vol_avg_len    = input.int(20, "Volume Average Length")
+
+// 오름숏 parameters
+oreumshot_touch_pct = input.float(1.0, "오름숏: MA 접근 허용 %", minval=0.3, maxval=3.0)
+
+// 니은자 parameters
+nieun_drop_pct   = input.float(3.0, "니은자: 하락 %", minval=1.0)
+nieun_flat_bars  = input.int(5, "니은자: 횡보 기간 (bars)", minval=3)
+nieun_flat_range = input.float(3.0, "니은자: 횡보 범위 %", minval=0.5)
+
+// 권총 parameters
+gun_drop_pct     = input.float(5.0, "권총: 급락 % (3-5봉)", minval=2.0)
+gun_bounce_pct   = input.float(2.5, "권총: 반등 %", minval=1.0)
+
+// Liquidation cascade parameters
+liq_wick_thresh  = input.float(0.6, "청산캐스케이드: 꼬리 비율", minval=0.4, maxval=0.9)
+liq_vol_mult     = input.float(2.0, "청산캐스케이드: 거래량 배수", minval=1.2)
+liq_atr_mult     = input.float(1.5, "청산캐스케이드: ATR 배수", minval=1.0)
+
+// TP/SL parameters
+tp_pct = input.float(5.0, "TP %", minval=1.0, maxval=20.0)
+sl_pct = input.float(2.0, "SL %", minval=0.5, maxval=10.0)
+
+// Webhook
+webhook_enabled = input.bool(true, "Webhook Alert 활성화")
+
+// ─── Symbol / Timeframe (alert에서 사용) ───
+sym = syminfo.tickerid
+tf  = timeframe.period
+
+// ─── Core Indicators ───
+ma25  = ta.sma(close, ma25_len)
+ma50  = ta.sma(close, ma_fast_len)
+ma200 = ta.sma(close, ma_slow_len)
+rsi   = ta.rsi(close, rsi_len)
+atr14 = ta.atr(14)
+vol_avg = ta.sma(volume, vol_avg_len)
+vol_ratio = volume / vol_avg
+
+plot(ma25, "MA25", color=color.new(color.yellow, 30), linewidth=1)
+plot(ma50, "MA50", color=color.blue, linewidth=2)
+plot(ma200, "MA200", color=color.red, linewidth=2)
+
+// ─── Regime Detection ───
+is_bull = close > ma200
+is_bear = close < ma200
+bear_confirmed = is_bear and ma50 < ma200  // MA50도 MA200 아래 = 확실한 하락추세
+
+// Regime background
+bgcolor(is_bull ? color.new(color.green, 95) : color.new(color.red, 95), title="레짐 배경")
+
+// ─── Candle Anatomy ───
+body_size    = math.abs(close - open)
+total_range  = high - low
+upper_wick   = high - math.max(open, close)
+lower_wick   = math.min(open, close) - low
+lower_wick_r = total_range > 0 ? lower_wick / total_range : 0
+upper_wick_r = total_range > 0 ? upper_wick / total_range : 0
+atr_ratio    = atr14 > 0 ? total_range / atr14 : 0
+
+// ═══════════════════════════════════════════════════════════
+// SECTION 1: 오름숏(하락추세) — Bear 레짐 핵심 전략
+// ═══════════════════════════════════════════════════════════
+// 하락추세에서 반등이 MA25 또는 MA50 저항에 닿으면 숏
+// 백테스트 결과: 6/6 코인 alpha, OOS 평균 +90%, TP5/SL2
+
+// MA25 저항 접근
+touch_ma25 = high >= ma25 * (1 - oreumshot_touch_pct / 100) and high <= ma25 * (1 + oreumshot_touch_pct / 100)
+// MA50 저항 접근
+touch_ma50 = high >= ma50 * (1 - oreumshot_touch_pct / 100) and high <= ma50 * (1 + oreumshot_touch_pct / 100)
+// 반등 확인: 최근 3봉 중 2봉 이상 양봉 (counter-trend rally)
+rally_bars = (close[1] > open[1] ? 1 : 0) + (close[2] > open[2] ? 1 : 0) + (close[3] > open[3] ? 1 : 0)
+had_rally = rally_bars >= 2
+// 현재봉 음봉 (저항에서 꺾임)
+bearish_candle = close < open
+
+oreumshot_ma25 = bear_confirmed and touch_ma25 and had_rally and bearish_candle
+oreumshot_ma50 = bear_confirmed and touch_ma50 and had_rally and bearish_candle and not oreumshot_ma25  // 중복 방지
+
+plotshape(oreumshot_ma25, "오름숏(MA25)", shape.triangledown, location.abovebar, color.new(color.fuchsia, 0), size=size.normal, text="오름숏25")
+plotshape(oreumshot_ma50, "오름숏(MA50)", shape.triangledown, location.abovebar, color.new(color.purple, 0), size=size.normal, text="오름숏50")
+
+// ═══════════════════════════════════════════════════════════
+// SECTION 2: 기존 패턴 (Bear 레짐에서만 숏 활성화)
+// ═══════════════════════════════════════════════════════════
+
+// Golden / Death Cross
+golden_cross = ta.crossover(ma50, ma200)
+death_cross  = ta.crossunder(ma50, ma200)
+
+plotshape(golden_cross, "골든크로스", shape.diamond, location.abovebar, color.new(color.green, 0), size=size.small)
+plotshape(death_cross, "데드크로스", shape.diamond, location.belowbar, color.new(color.red, 0), size=size.small)
+
+// 50선 눌림 (Pullback to MA50) — Bull에서만 의미있지만, 현재는 B&H이므로 시각화만
+above_ma50  = close[2] > ma50[2]
+touch_ma50_pullback = low[1] <= ma50[1] * 1.005 and low[1] >= ma50[1] * 0.99
+bounce_up   = close > open and close > ma50
+pullback_50 = above_ma50 and touch_ma50_pullback and bounce_up
+
+plotshape(pullback_50 and is_bull, "50선 눌림(Bull)", shape.triangleup, location.belowbar, color.new(color.lime, 50), size=size.small, text="50눌림")
+
+// 니은자(ㄴ) Pattern
+lookback_drop = 15
+drop_from_high = (ta.highest(high, lookback_drop) - low) / ta.highest(high, lookback_drop) * 100
+had_drop = drop_from_high > nieun_drop_pct
+
+flat_high = ta.highest(high, nieun_flat_bars)
+flat_low  = ta.lowest(low, nieun_flat_bars)
+flat_range_pct = (flat_high - flat_low) / flat_low * 100
+is_flat = flat_range_pct < nieun_flat_range
+
+breakout_up = close > flat_high[1] and close > open
+pattern_nieun = had_drop[nieun_flat_bars] and is_flat[1] and breakout_up
+
+bgcolor(pattern_nieun and is_bull ? color.new(color.green, 90) : na, title="니은자 패턴(Bull)")
+
+// 권총 Pattern
+drop_3 = (high[3] - low[1]) / high[3] * 100
+drop_4 = (high[4] - low[1]) / high[4] * 100
+drop_5 = (high[5] - low[1]) / high[5] * 100
+had_sharp_drop = drop_3 > gun_drop_pct or drop_4 > gun_drop_pct or drop_5 > gun_drop_pct
+bounce_now = (close - low[1]) / low[1] * 100
+pattern_gun = had_sharp_drop and bounce_now > gun_bounce_pct and close > open
+
+// Volume spike (visual only)
+volume_spike = volume > vol_avg * vol_mult
+barcolor(volume_spike ? (close > open ? color.new(color.lime, 30) : color.new(color.red, 30)) : na, title="거래량 급증")
+
+// ═══════════════════════════════════════════════════════════
+// SECTION 3: 청산 캐스케이드 패턴
+// ═══════════════════════════════════════════════════════════
+
+// Pattern A: 숏청산 윗꼬리 → 되돌림 숏 (Bear에서만 활성)
+liq_short_wick   = upper_wick_r >= liq_wick_thresh
+liq_short_vol    = vol_ratio >= liq_vol_mult
+liq_short_close  = close < (high + low) / 2
+liq_short_range  = atr_ratio >= liq_atr_mult
+liq_cascade_short = liq_short_wick and liq_short_vol and liq_short_close and liq_short_range
+
+plotshape(liq_cascade_short and is_bear, "청산캐스케이드 숏", shape.triangledown, location.abovebar, color.new(color.fuchsia, 0), size=size.normal, text="LIQ↓")
+
+// Pattern B: 롱청산 아래꼬리 + MA50 지지 → 롱 (시각화만, Bear에서 롱 진입 안 함)
+liq_long_wick    = lower_wick_r >= 0.5
+liq_long_vol     = vol_ratio >= 1.5
+liq_long_close   = close > (high + low) / 2
+liq_long_ma50    = low <= ma50 * 1.02 and close > ma50
+liq_cascade_long_ma50 = liq_long_wick and liq_long_vol and liq_long_close and liq_long_ma50
+
+plotshape(liq_cascade_long_ma50 and is_bull, "청산캐스케이드 롱(Bull)", shape.triangleup, location.belowbar, color.new(color.aqua, 50), size=size.small, text="LIQ↑")
+
+// Pattern C: 소진 반전
+exhaust_drop1 = close[3] > close[2]
+exhaust_drop2 = close[2] > close[1]
+exhaust_vol_up = volume[1] > volume[2] and volume[2] > volume[3]
+exhaust_hammer = lower_wick_r > 0.4 and close > open
+exhaust_depth  = (close[3] - low[1]) / close[3] * 100 > 2.0
+
+cascade_exhaustion = exhaust_drop1 and exhaust_drop2 and exhaust_vol_up and exhaust_hammer and exhaust_depth
+
+// ═══════════════════════════════════════════════════════════
+// SECTION 4: TP/SL 시각화 + 자동 청산 추적
+// ═══════════════════════════════════════════════════════════
+
+// 포지션 상태 추적 (persistent)
+var bool   in_trade      = false
+var float  trade_entry   = na
+var float  trade_tp      = na
+var float  trade_sl      = na
+var int    trade_bar     = na
+var line   line_entry    = na
+var line   line_tp       = na
+var line   line_sl       = na
+
+// 숏 진입 신호 통합
+any_short_signal = oreumshot_ma25 or oreumshot_ma50 or (liq_cascade_short and is_bear)
+
+// 새 진입: 기존 포지션 없을 때만
+if any_short_signal and not in_trade
+    in_trade    := true
+    trade_entry := close
+    trade_tp    := close * (1 - tp_pct / 100)
+    trade_sl    := close * (1 + sl_pct / 100)
+    trade_bar   := bar_index
+
+    // 진입가 라인 (흰 점선)
+    line_entry := line.new(bar_index, trade_entry, bar_index + 1, trade_entry,
+                           color=color.white, style=line.style_dashed, width=1)
+    // TP 라인 (초록 점선)
+    line_tp    := line.new(bar_index, trade_tp, bar_index + 1, trade_tp,
+                           color=color.green, style=line.style_dashed, width=1)
+    // SL 라인 (빨간 점선)
+    line_sl    := line.new(bar_index, trade_sl, bar_index + 1, trade_sl,
+                           color=color.red, style=line.style_dashed, width=1)
+
+    // 진입 라벨
+    label.new(bar_index, trade_sl, "SHORT\nTP:" + str.tostring(trade_tp, "#") + "\nSL:" + str.tostring(trade_sl, "#"),
+              style=label.style_label_down, color=color.new(color.purple, 20), textcolor=color.white, size=size.small)
+
+// 포지션 진행 중: 라인 연장 + TP/SL 체크
+if in_trade
+    // 라인을 현재 봉까지 연장
+    if not na(line_entry)
+        line.set_x2(line_entry, bar_index)
+        line.set_x2(line_tp, bar_index)
+        line.set_x2(line_sl, bar_index)
+
+    // TP 도달 (숏: 가격이 TP 이하로)
+    if low <= trade_tp
+        label.new(bar_index, trade_tp, "✅TP\n" + str.tostring(trade_tp, "#"),
+                  style=label.style_label_up, color=color.new(color.green, 20), textcolor=color.white, size=size.normal)
+        in_trade    := false
+
+        if webhook_enabled
+            alert('{"alert":"tp_hit","symbol":"' + sym + '","price":' + str.tostring(close) + ',"direction":"short","timeframe":"' + tf + '"}', alert.freq_once_per_bar)
+
+    // SL 도달 (숏: 가격이 SL 이상으로)
+    else if high >= trade_sl
+        label.new(bar_index, trade_sl, "❌SL\n" + str.tostring(trade_sl, "#"),
+                  style=label.style_label_down, color=color.new(color.red, 20), textcolor=color.white, size=size.normal)
+        in_trade    := false
+
+        if webhook_enabled
+            alert('{"alert":"sl_hit","symbol":"' + sym + '","price":' + str.tostring(close) + ',"direction":"short","timeframe":"' + tf + '"}', alert.freq_once_per_bar)
+
+// ═══════════════════════════════════════════════════════════
+// SECTION 5: Info Table
+// ═══════════════════════════════════════════════════════════
+
+var table info_table = table.new(position.top_right, 2, 7, bgcolor=color.new(color.black, 80))
+rsi_color = rsi > 70 ? color.red : rsi < 30 ? color.green : color.white
+
+if barstate.islast
+    regime_str = is_bull ? "BULL 🟢" : "BEAR 🔴"
+    regime_color = is_bull ? color.green : color.red
+    table.cell(info_table, 0, 0, "Regime", text_color=color.gray, text_size=size.small)
+    table.cell(info_table, 1, 0, regime_str, text_color=regime_color, text_size=size.normal)
+    table.cell(info_table, 0, 1, "RSI", text_color=color.gray, text_size=size.small)
+    table.cell(info_table, 1, 1, str.tostring(rsi, "#.0"), text_color=rsi_color, text_size=size.normal)
+    table.cell(info_table, 0, 2, "Vol", text_color=color.gray, text_size=size.small)
+    vol_color = vol_ratio > 2 ? color.yellow : vol_ratio > 1.5 ? color.white : color.gray
+    table.cell(info_table, 1, 2, str.tostring(vol_ratio, "#.#") + "x", text_color=vol_color, text_size=size.normal)
+    table.cell(info_table, 0, 3, "MA25", text_color=color.gray, text_size=size.small)
+    table.cell(info_table, 1, 3, str.tostring(ma25, "#"), text_color=color.yellow, text_size=size.normal)
+    table.cell(info_table, 0, 4, "MA200", text_color=color.gray, text_size=size.small)
+    table.cell(info_table, 1, 4, str.tostring(ma200, "#"), text_color=color.red, text_size=size.normal)
+    // 포지션 상태
+    pos_str = in_trade ? "SHORT @" + str.tostring(trade_entry, "#") : "없음"
+    pos_color = in_trade ? color.fuchsia : color.gray
+    table.cell(info_table, 0, 5, "포지션", text_color=color.gray, text_size=size.small)
+    table.cell(info_table, 1, 5, pos_str, text_color=pos_color, text_size=size.normal)
+    pnl_str = in_trade ? str.tostring((trade_entry - close) / trade_entry * 100, "#.##") + "%" : "-"
+    pnl_color = in_trade ? (close < trade_entry ? color.green : color.red) : color.gray
+    table.cell(info_table, 0, 6, "PnL", text_color=color.gray, text_size=size.small)
+    table.cell(info_table, 1, 6, pnl_str, text_color=pnl_color, text_size=size.normal)
+
+// ═══════════════════════════════════════════════════════════
+// SECTION 6: Webhook Alerts — Bear 레짐에서만 발동
+// ═══════════════════════════════════════════════════════════
+
+// ── Bear 레짐 전용 알림 ──
+
+// 오름숏 MA25 저항
+if oreumshot_ma25 and webhook_enabled
+    alert('{"alert":"trend_change","symbol":"' + sym + '","price":' + str.tostring(close) + ',"direction":"short","timeframe":"' + tf + '","pattern":"oreumshot_ma25"}', alert.freq_once_per_bar)
+
+// 오름숏 MA50 저항
+if oreumshot_ma50 and webhook_enabled
+    alert('{"alert":"trend_change","symbol":"' + sym + '","price":' + str.tostring(close) + ',"direction":"short","timeframe":"' + tf + '","pattern":"oreumshot_ma50"}', alert.freq_once_per_bar)
+
+// 청산캐스케이드 숏 (Bear에서만)
+if liq_cascade_short and is_bear and webhook_enabled
+    alert('{"alert":"liq_cascade_short","symbol":"' + sym + '","price":' + str.tostring(close) + ',"direction":"short","timeframe":"' + tf + '"}', alert.freq_once_per_bar)
+
+// 데드크로스
+if death_cross and webhook_enabled
+    alert('{"alert":"trend_change","symbol":"' + sym + '","price":' + str.tostring(close) + ',"direction":"short","timeframe":"' + tf + '","pattern":"death_cross"}', alert.freq_once_per_bar)
+
+// ── Bull 레짐: 알림 없음 (B&H) ──
+// 시각화만 제공, webhook 발송 안 함

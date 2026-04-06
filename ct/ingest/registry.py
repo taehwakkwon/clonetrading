@@ -47,3 +47,4 @@ def _ensure_loaded() -> None:
     import ct.ingest.notion  # noqa: F401
     import ct.ingest.tradingview  # noqa: F401
     import ct.ingest.local_md  # noqa: F401
+    import ct.ingest.sqlite_db  # noqa: F401

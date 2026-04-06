@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from ct.types import OrderRequest, Portfolio
+from ct.types import FuturesSignal, OrderRequest, Portfolio
 
 
 class DrawdownGuard:
@@ -101,3 +101,79 @@ class TradeSafety:
             mins = now.hour * 60 + now.minute
             return 540 <= mins <= 930  # 09:00-15:30 KST
         return True  # crypto: always open
+
+
+class FuturesTradeSafety:
+    """Safety checks specific to crypto futures trading."""
+
+    def __init__(self, config: dict):
+        self.max_leverage = config.get("max_leverage", 5)
+        self.max_position_pct = config.get("max_position_pct", 0.3)
+        self.max_single_order = config.get("max_single_order", 10000)
+        self.min_liq_distance = config.get("min_liq_distance", 0.05)  # 5%
+        self.drawdown_guard = DrawdownGuard(
+            max_drawdown=config.get("drawdown_limit", -0.25)
+        )
+
+    def check(
+        self,
+        signal: FuturesSignal,
+        portfolio_value: float,
+        peak_value: float,
+        current_price: float,
+    ) -> tuple[bool, list[str], float]:
+        """Returns (passed, warnings, exposure_multiplier)."""
+        warnings: list[str] = []
+        exposure = 1.0
+
+        # Drawdown guard
+        if peak_value > 0:
+            breached, multiplier = self.drawdown_guard.check(portfolio_value, peak_value)
+            exposure = multiplier
+            if breached:
+                dd_pct = portfolio_value / peak_value - 1
+                warnings.append(
+                    f"드로다운 한도! (고점 대비 {dd_pct:.1%}). 노출 {multiplier:.0%}로 축소."
+                )
+
+        # Leverage cap (hard ceiling)
+        if signal.leverage > self.max_leverage:
+            warnings.append(
+                f"레버리지 {signal.leverage}x > 한도 {self.max_leverage}x → 거부"
+            )
+            return False, warnings, exposure
+
+        # Position size cap — scale down to fit limit instead of rejecting
+        if signal.size > self.max_position_pct:
+            warnings.append(
+                f"포지션 비중 {signal.size:.0%} > 한도 {self.max_position_pct:.0%} → {self.max_position_pct:.0%}로 축소"
+            )
+            signal.size = self.max_position_pct
+
+        # Single order size
+        margin_required = signal.size * portfolio_value
+        if margin_required > self.max_single_order:
+            warnings.append(
+                f"주문 마진 ${margin_required:,.0f} > 한도 ${self.max_single_order:,.0f}"
+            )
+            return False, warnings, exposure
+
+        # Liquidation distance check
+        if signal.sl and current_price > 0:
+            if signal.direction == "long":
+                liq_est = current_price * (1 - 1.0 / signal.leverage)
+                distance = (current_price - liq_est) / current_price
+            else:
+                liq_est = current_price * (1 + 1.0 / signal.leverage)
+                distance = (liq_est - current_price) / current_price
+
+            if distance < self.min_liq_distance:
+                warnings.append(
+                    f"청산가 거리 {distance:.1%} < 최소 {self.min_liq_distance:.1%} → 거부"
+                )
+                return False, warnings, exposure
+
+        # Funding rate warning (informational only)
+        # This would be checked by the caller if needed
+
+        return True, warnings, exposure

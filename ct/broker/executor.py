@@ -9,8 +9,8 @@ from pathlib import Path
 import frontmatter
 
 from ct.broker.base import BaseBroker
-from ct.broker.safety import TradeSafety
-from ct.types import OrderRequest, OrderResult, Portfolio
+from ct.broker.safety import FuturesTradeSafety, TradeSafety
+from ct.types import FuturesSignal, OrderRequest, OrderResult, Portfolio
 
 
 @dataclass
@@ -136,3 +136,144 @@ def load_latest_signal(wiki_dir: Path, market: str) -> dict[str, float] | None:
     if isinstance(positions, dict):
         return {k: float(v) for k, v in positions.items()}
     return None
+
+
+def load_latest_futures_signal(wiki_dir: Path) -> FuturesSignal | None:
+    """Load the most recent crypto futures signal."""
+    signals_dir = wiki_dir / "signals"
+    if not signals_dir.exists():
+        return None
+
+    files = sorted(signals_dir.glob("*-crypto.md"), reverse=True)
+    if not files:
+        return None
+
+    post = frontmatter.load(files[0])
+    fs = post.get("futures_signal")
+    if not isinstance(fs, dict):
+        return None
+
+    return FuturesSignal(
+        direction=fs.get("direction", "flat"),
+        size=float(fs.get("size", 0)),
+        entry=float(fs.get("entry", 0)),
+        tp=float(fs.get("tp", 0)),
+        sl=float(fs.get("sl", 0)),
+        leverage=int(fs.get("leverage", 1)),
+        confidence=float(fs.get("confidence", 0)),
+    )
+
+
+class FuturesTradeExecutor:
+    """Execute futures trades based on FuturesSignal."""
+
+    def __init__(self, broker, safety: FuturesTradeSafety):
+        from ct.broker.ccxt_broker import CCXTFuturesBroker
+
+        self.broker: CCXTFuturesBroker = broker
+        self.safety = safety
+
+    def execute(
+        self,
+        signal: FuturesSignal,
+        symbol: str = "BTC/USDT:USDT",
+        dry_run: bool = False,
+    ) -> TradeReport:
+        """Execute a futures trade from signal."""
+        if signal.direction == "flat":
+            return self._close_existing(symbol, dry_run)
+
+        portfolio = self.broker.get_portfolio()
+        current_price = self.broker.get_price(symbol)
+        peak = getattr(self, "_peak_value", portfolio.total_value)
+
+        # Safety check
+        passed, warnings, exposure = self.safety.check(
+            signal, portfolio.total_value, peak, current_price,
+        )
+
+        if not passed:
+            return TradeReport([], [f"{symbol} safety rejected"], warnings, dry_run)
+
+        # Apply exposure multiplier to size
+        effective_size = signal.size * exposure
+
+        # Calculate contract size (in base currency units)
+        margin = portfolio.total_value * effective_size
+        notional = margin * signal.leverage
+        contract_size = notional / current_price if current_price else 0
+
+        if contract_size <= 0:
+            return TradeReport([], ["계산된 포지션 크기 0"], warnings, dry_run)
+
+        # Check current positions
+        positions = self.broker.get_positions()
+        current_pos = next((p for p in positions if p.symbol == symbol), None)
+
+        # Skip if already in same direction (avoid duplicate entries)
+        if current_pos and current_pos.direction == signal.direction:
+            return TradeReport(
+                [], [f"이미 {current_pos.direction} 포지션 보유 중 — 스킵"], warnings, dry_run,
+            )
+
+        if dry_run:
+            action = "OPEN" if not current_pos else "FLIP"
+            results = [OrderResult(
+                order_id="DRY",
+                ticker=symbol,
+                side=signal.direction.upper(),
+                quantity=int(contract_size),
+                status="dry_run",
+                message=(
+                    f"{action} {signal.direction} {contract_size:.4f} "
+                    f"@{current_price:,.0f} lev={signal.leverage}x "
+                    f"TP={signal.tp:,.0f} SL={signal.sl:,.0f} "
+                    f"margin=${margin:,.0f}"
+                ),
+            )]
+            return TradeReport(results, [], warnings, dry_run=True)
+
+        # Live execution
+        results: list[OrderResult] = []
+
+        # If existing position in opposite direction, close first
+        if current_pos and current_pos.direction != signal.direction:
+            close_result = self.broker.close_position(symbol)
+            if close_result:
+                results.append(close_result)
+
+        # Open new position
+        open_result = self.broker.open_position(
+            symbol=symbol,
+            direction=signal.direction,
+            size=contract_size,
+            leverage=signal.leverage,
+            tp=signal.tp or None,
+            sl=signal.sl or None,
+        )
+        results.append(open_result)
+
+        return TradeReport(results, [], warnings, dry_run=False)
+
+    def _close_existing(self, symbol: str, dry_run: bool) -> TradeReport:
+        """Close any existing position (flat signal)."""
+        positions = self.broker.get_positions()
+        current_pos = next((p for p in positions if p.symbol == symbol), None)
+
+        if not current_pos:
+            return TradeReport([], ["포지션 없음, 청산 불필요"], [], dry_run)
+
+        if dry_run:
+            results = [OrderResult(
+                order_id="DRY",
+                ticker=symbol,
+                side="CLOSE",
+                quantity=int(current_pos.size),
+                status="dry_run",
+                message=f"CLOSE {current_pos.direction} {current_pos.size:.4f}",
+            )]
+            return TradeReport(results, [], [], dry_run=True)
+
+        close_result = self.broker.close_position(symbol)
+        results = [close_result] if close_result else []
+        return TradeReport(results, [], [], dry_run=False)

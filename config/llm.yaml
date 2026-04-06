@@ -15,4 +15,4 @@ confidence_threshold: 0.5
 max_context_rules: 50
 
 # Timeout for LLM calls (seconds)
-timeout: 120
+timeout: 300
