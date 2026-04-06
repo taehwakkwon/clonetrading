@@ -259,9 +259,11 @@ COINS = [
 # 4h baseline: hold=48 bars (8 days), cooldown=3 bars (12 hours)
 TF_CONFIGS = [
     # (tf_label, ccxt_tf, hours_per_bar, hold_bars, cooldown_bars, fetch_days)
+    ("5m",  "5m",  0.083, 2304, 144, 180),
     ("15m", "15m", 0.25, 768, 48, 400),
     ("1h",  "1h",  1.0,  192, 12, 540),
     ("4h",  "4h",  4.0,  48,  3,  540),
+    ("1d",  "1d",  24.0, 8,   1,  1460),
 ]
 
 TP, SL = 5.0, 2.0
@@ -477,40 +479,46 @@ def generate_report(all_results) -> str:
     w = lines.append
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     coins = sorted(set(r["coin"] for r in all_results))
+    tfs = [tf for tf, *_ in TF_CONFIGS]
 
     w("# 다중 타임프레임(MTF) 백테스트 보고서")
     w("")
     w(f"> 생성일: {now}")
     w(f"> 코인: {', '.join(coins)}")
-    w(f"> TF: 15m, 1h, 4h | 레짐: 4h price>ma200 (고정)")
+    w(f"> TF: {', '.join(tfs)} | 레짐: 4h price>ma200 (고정)")
     w(f"> 전략: 5개 숏 | TP5/SL2 | 비용: {COST_BPS}bps RT | WF IS60/OOS40")
     w("")
 
     # Strategy × TF heatmap
     w("## 전략 × TF 히트맵 (6코인 평균 레짐전환 OOS)")
     w("")
-    w("| 전략 | 15m | 1h | 4h | 최적 TF |")
-    w("|------|-----|----|----|---------|")
+    header = "| 전략 | " + " | ".join(tfs) + " | 최적 TF |"
+    sep = "|------|" + "|".join(["-----"] * len(tfs)) + "|---------|"
+    w(header)
+    w(sep)
 
     strat_names = sorted(set(r["strategy"] for r in all_results))
     for s in strat_names:
         vals = {}
-        for tf in ["15m", "1h", "4h"]:
+        for tf in tfs:
             subset = [r for r in all_results if r["strategy"] == s and r["tf"] == tf]
             vals[tf] = np.mean([r["rs_oos"]["total"] for r in subset]) if subset else 0
         best_tf = max(vals, key=vals.get)
-        w(f"| {s} | {vals['15m']:+.1f}% | {vals['1h']:+.1f}% | {vals['4h']:+.1f}% | **{best_tf}** |")
+        cells = " | ".join(f"{vals[tf]:+.1f}%" for tf in tfs)
+        w(f"| {s} | {cells} | **{best_tf}** |")
     w("")
 
     # Coin × TF (오름숏 only)
     w("## 코인별 TF 비교 (오름숏 하락추세)")
     w("")
-    w("| 코인 | 15m | 1h | 4h | 최적 TF | α vs B&H |")
-    w("|------|-----|----|----|---------|----------|")
+    header = "| 코인 | " + " | ".join(tfs) + " | 최적 TF | α vs B&H |"
+    sep = "|------|" + "|".join(["-----"] * len(tfs)) + "|---------|----------|"
+    w(header)
+    w(sep)
 
     for coin in coins:
         vals = {}
-        for tf in ["15m", "1h", "4h"]:
+        for tf in tfs:
             subset = [r for r in all_results
                       if r["coin"] == coin and r["strategy"] == "오름숏(하락추세)" and r["tf"] == tf]
             vals[tf] = subset[0]["rs_oos"]["total"] if subset else 0
@@ -518,7 +526,28 @@ def generate_report(all_results) -> str:
         best_r = [r for r in all_results
                   if r["coin"] == coin and r["strategy"] == "오름숏(하락추세)" and r["tf"] == best_tf]
         alpha = best_r[0]["alpha_vs_bh"] if best_r else 0
-        w(f"| {coin} | {vals['15m']:+.1f}% | {vals['1h']:+.1f}% | {vals['4h']:+.1f}% | **{best_tf}** | {alpha:+.1f}%p |")
+        cells = " | ".join(f"{vals[tf]:+.1f}%" for tf in tfs)
+        w(f"| {coin} | {cells} | **{best_tf}** | {alpha:+.1f}%p |")
+    w("")
+
+    # TF 품질 요약 (오름숏 기준) — 수익, PF, Sharpe, MDD, N
+    w("## TF별 품질 요약 (오름숏 하락추세, 6코인 평균)")
+    w("")
+    w("| TF | 평균 α | 성공 | N | WR | PF | Sharpe | MDD |")
+    w("|----|-------|-----|---|----|-----|--------|-----|")
+    for tf in tfs:
+        rows = [r for r in all_results if r["tf"] == tf and r["strategy"] == "오름숏(하락추세)"]
+        if not rows:
+            continue
+        avg_alpha = np.mean([r["alpha_vs_bh"] for r in rows])
+        n_alpha = sum(1 for r in rows if r["alpha_vs_bh"] > 0)
+        avg_n = np.mean([r["rs_oos"]["strat_n"] for r in rows])
+        avg_wr = np.mean([r["rs_oos"]["strat_wr"] for r in rows])
+        pfs = [r["rs_oos"]["strat_pf"] for r in rows if r["rs_oos"]["strat_pf"] < 100]
+        avg_pf = np.mean(pfs) if pfs else 0
+        avg_sharpe = np.mean([r["rs_oos"]["strat_sharpe"] for r in rows])
+        avg_mdd = np.mean([r["rs_oos"]["strat_mdd"] for r in rows])
+        w(f"| {tf} | {avg_alpha:+.1f}%p | {n_alpha}/6 | {avg_n:.0f} | {avg_wr:.0%} | {avg_pf:.2f} | {avg_sharpe:+.2f} | {avg_mdd:+.1f}% |")
     w("")
 
     w("---")
